@@ -1390,6 +1390,9 @@ test('speech update: sanitising', async(t) => {
   t.deepEqual(sanitizeHints(["O'Brien", 'a|b', 'c\\d', 'say "hi"', 'tab\there', 'nl\nx', '  pad  ', '\u0000', "'", '   ']),
     ['OBrien', 'ab', 'cd', 'say hi', 'tabhere', 'nlx', 'pad'], 'unsafe chars stripped, empties dropped');
   t.deepEqual(sanitizeHints(['x'.repeat(100)]), ['x'.repeat(100)], '100 chars is fine');
+  t.deepEqual(sanitizeHints(['x'.repeat(99) + '\u{1F600}']), ['x'.repeat(99) + '\u{1F600}'],
+    '100 code points with an emoji (101 UTF-16 units) is fine');
+  t.equal(sanitizeHints(['x'.repeat(100) + '\u{1F600}']), null, '101 code points is invalid');
   t.deepEqual(sanitizeHints([`${"'".repeat(20)}${'x'.repeat(100)}`]), ['x'.repeat(100)], 'length counted after stripping');
   t.equal(sanitizeHints(Array.from({length: 100}, () => 'a')).length, 100, '100 entries is fine');
   const h = updateHarness();
