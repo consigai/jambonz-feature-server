@@ -7,8 +7,8 @@ its ledger id, so `grep -rn "CONSIG:" lib` finds all of them and `grep -rn "<ID>
 
 Build, release and upstream-update steps are in `docs/CONSIG-BUILD-AND-RELEASE.md`.
 
-Code state described here: branch `feat/listen-speech-events` (image `consig-0.9.5-8n`), 2026-11-26.
-Wire contract for the speech entries: `docs/architecture/speech-events-contract-v1.md` in `consigai/outbound` (sections 1 to 14).
+Code state described here: branch `feat/listen-speech-events` (image `consig-0.9.5-8n`), 2026-11-26, plus `SPEECH-UPDATE` on `feat/speech-hint-updates` (not yet built as an image).
+Wire contract for the speech entries: `docs/architecture/speech-events-contract-v1.md` in `consigai/outbound` (sections 1 to 14; `SPEECH-UPDATE` is section 16).
 Several guards came out of an outside review on 2026-11-26; each one's reason is stated in its ledger entry and in the code comment.
 Pull request with the speech work: consigai/jambonz-feature-server#3.
 
@@ -100,6 +100,7 @@ Ordered by how much upstream-file diff each removes. None of this is done.
 4. `create-call.js` early-media block (about 150 lines in `connectStream`) into `lib/utils/early-media.js` with one call.
 5. Replace `WS-PAYLOAD` with the env var. Offer `BGTASK-GUARDS`, `DIAL-OUTBOUND-SBC`, `LISTEN-FAIL-STOP`, `LOG-REDACT` upstream; each removed entry shrinks the next merge.
 6. Fix the two known defects found while documenting: `this.logger` in `beep-utils.js` `stopBeep`; and the doc/code mismatch in `SBC_HEALTH_MONITORING.md` ("auto-recovery"). Not done: this task changed comments only.
+| `SPEECH-UPDATE` | The websocket command `speech:update` (`{listen_id, update_id, after_turn, hints}`) is forwarded as a text frame `{type:"speech_update", v:1, update_id, after_turn, hints}` on the background speech listen's own fork (`ep.forkAudioSendText(bugname, frame)`), only when the listen has a speech mode, is not killed, its endpoint is connected, no `stream_closed` was sent and `listen_id` matches. Otherwise dropped with one info line (`no_speech_listen`, `stale_listen`, `invalid`). Hints are re-validated and stripped of `'`, `|`, `\`, `"` and control characters (the payload is single-quoted into the FreeSWITCH api command). Logs counts only. The analyzer's `hints_update` event is the confirmation and flows through the existing relay unchanged. Contract section 16 (parts A and B). | Change the recognizer's hints during a call; outbound has no path to the analyzer's socket except through the feature server (consigai/outbound#1422). | upstream: `lib/session/call-session.js` (one `case` and one `require`). Consig-only: `lib/utils/speech-update.js` | `test/speech-events-unit-test.js` (`speech update:`) | this branch (`feat/speech-hint-updates`, not yet built as an image) | `consig-only` |
 
 ## Conventions
 

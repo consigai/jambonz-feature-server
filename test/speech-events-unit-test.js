@@ -1278,3 +1278,200 @@ test('fork timing: beep-only listen with record keeps acting on connect_failed (
   t.ok(mgr.isTaskRunning('record'), 'record tracked');
   t.end();
 });
+
+/*
+ * SPEECH-UPDATE (consigai/outbound#1422): the speech:update command forwards new recognizer hints on the
+ * speech listen's fork. Real CallSession._onCommand, real listen task, real drachtio-fsmrf forkAudioSendText.
+ */
+const CallSession = require('../lib/session/call-session');
+const {sanitizeHints, handleSpeechUpdate} = require('../lib/utils/speech-update');
+
+function updateHarness({mode = 'drive', listenId = 'abc123def456', metadata, connected = true} = {}) {
+  const logs = [];
+  const logger = {error: noop, debug: noop, info: (...a) => logs.push(a.filter((x) => typeof x === 'string').join(' '))};
+  const cs = makeCs([]);
+  cs.logger = logger;
+  const {task, ep} = makeListen(metadata || {speech: {mode, listen_id: listenId}}, cs, logger);
+  task.bugname = 'jambonz-background-listen';
+  const sent = [];
+  ep.connected = connected;
+  ep.forkAudioSendText = (...args) => {
+    sent.push(args);
+    return ep.sendResult ? ep.sendResult() : Promise.resolve();
+  };
+  cs.backgroundTaskManager = {getTask: (type) => (type === 'listen' ? task : undefined)};
+  const command = (data) => CallSession.prototype._onCommand.call(cs, {command: 'speech:update', data});
+  return {cs, task, ep, sent, logs, command};
+}
+
+test('speech update: forwarded with the exact frame on the listen\'s own bugname', async(t) => {
+  const h = updateHarness();
+  await h.command({listen_id: 'abc123def456', update_id: 3, after_turn: 5, hints: ['after work', 'morning']});
+  t.equal(h.sent.length, 1, 'one send');
+  t.deepEqual(h.sent[0], ['jambonz-background-listen',
+    {type: 'speech_update', v: 1, update_id: 3, after_turn: 5, hints: ['after work', 'morning']}], 'exact args');
+  t.ok(h.logs.includes('TaskListen: speech update forwarded update_id=3 hints=2'), 'forward log line');
+  t.end();
+});
+
+test('speech update: absent update_id and null after_turn become null, empty list is forwarded', async(t) => {
+  const h = updateHarness();
+  await h.command({listen_id: 'abc123def456', after_turn: null, hints: []});
+  t.deepEqual(h.sent[0][1], {type: 'speech_update', v: 1, update_id: null, after_turn: null, hints: []});
+  t.end();
+});
+
+test('speech update: unknown fields from a newer or older sender are ignored', async(t) => {
+  const h = updateHarness();
+  await h.command({listen_id: 'abc123def456', update_id: 1, hints: ['a'], thresholds: {x: 1}, extra: 'z'});
+  t.deepEqual(h.sent[0][1], {type: 'speech_update', v: 1, update_id: 1, after_turn: null, hints: ['a']});
+  t.end();
+});
+
+test('speech update: drop reasons', async(t) => {
+  const ok = {listen_id: 'abc123def456', update_id: 1, hints: ['a']};
+  const dropped = (h, reason, what) => {
+    t.equal(h.sent.length, 0, `${what}: nothing sent`);
+    t.ok(h.logs.includes(`CallSession: speech update dropped reason=${reason}`), `${what}: reason ${reason}`);
+  };
+  let h = updateHarness();
+  h.cs.backgroundTaskManager = {getTask: () => undefined};
+  await h.command(ok);
+  dropped(h, 'no_speech_listen', 'no listen task');
+
+  h = updateHarness({metadata: {foo: 'bar'}});
+  await h.command(ok);
+  dropped(h, 'no_speech_listen', 'listen without speech mode');
+
+  h = updateHarness();
+  h.task._killInProgress = true;
+  await h.command(ok);
+  dropped(h, 'no_speech_listen', 'killed');
+
+  h = updateHarness({connected: false});
+  await h.command(ok);
+  dropped(h, 'no_speech_listen', 'endpoint not connected');
+
+  h = updateHarness();
+  h.task._streamClosedSent = true;
+  await h.command(ok);
+  dropped(h, 'no_speech_listen', 'stream_closed already sent');
+
+  h = updateHarness();
+  await h.command({...ok, listen_id: 'zzzzzzzzzzzz'});
+  dropped(h, 'stale_listen', 'other listen id');
+
+  h = updateHarness();
+  await h.command({update_id: 1, hints: ['a']});
+  dropped(h, 'stale_listen', 'no listen id');
+
+  const bad = [
+    ['hints missing', {listen_id: 'abc123def456'}],
+    ['hints not an array', {...ok, hints: 'a,b'}],
+    ['hint not a string', {...ok, hints: ['a', 7]}],
+    ['101 hints', {...ok, hints: Array.from({length: 101}, (_, i) => `h${i}`)}],
+    ['hint over 100 chars', {...ok, hints: ['x'.repeat(101)]}],
+    ['update_id not an integer', {...ok, update_id: '3'}],
+    ['update_id fractional', {...ok, update_id: 1.5}],
+    ['after_turn not an integer', {...ok, after_turn: 'five'}],
+    ['data is a string', 'nope'],
+    ['data is null', null],
+    ['data is an array', [ok]]
+  ];
+  for (const [what, data] of bad) {
+    h = updateHarness();
+    await h.command(data);
+    dropped(h, 'invalid', what);
+  }
+  t.end();
+});
+
+test('speech update: sanitising', async(t) => {
+  t.deepEqual(sanitizeHints(["O'Brien", 'a|b', 'c\\d', 'say "hi"', 'tab\there', 'nl\nx', '  pad  ', '\u0000', "'", '   ']),
+    ['OBrien', 'ab', 'cd', 'say hi', 'tabhere', 'nlx', 'pad'], 'unsafe chars stripped, empties dropped');
+  t.deepEqual(sanitizeHints(['x'.repeat(100)]), ['x'.repeat(100)], '100 chars is fine');
+  t.deepEqual(sanitizeHints([`${"'".repeat(20)}${'x'.repeat(100)}`]), ['x'.repeat(100)], 'length counted after stripping');
+  t.equal(sanitizeHints(Array.from({length: 100}, () => 'a')).length, 100, '100 entries is fine');
+  const h = updateHarness();
+  await h.command({listen_id: 'abc123def456', hints: ["it's", 'a|b', '', 'ok']});
+  t.deepEqual(h.sent[0][1].hints, ['its', 'ab', 'ok'], 'the forwarded frame carries the sanitised list');
+  t.end();
+});
+
+test('speech update: a hint with an apostrophe and spaces cannot break the single-quoted FreeSWITCH command', async(t) => {
+  const ep = realEp();
+  const apiCalls = [];
+  ep.uuid = 'ep-uuid-1';
+  ep.api = (cmd, args, cb) => {
+    apiCalls.push({cmd, args});
+    cb(null, {getBody: () => '+OK'});
+  };
+  const h = updateHarness();
+  /* real drachtio-fsmrf forkAudioSendText on a stub api() */
+  h.ep.forkAudioSendText = (...args) => Endpoint.prototype.forkAudioSendText.apply(ep, args);
+  await h.command({listen_id: 'abc123def456', update_id: 2, hints: ["Dr. O'Neil's office", 'back | front', 'a b  c']});
+  t.equal(apiCalls.length, 1, 'one api call');
+  const [uuid, sub, bug, quoted] = apiCalls[0].args;
+  t.equal(apiCalls[0].cmd, 'uuid_audio_fork');
+  t.deepEqual([uuid, sub, bug], ['ep-uuid-1', 'send_text', 'jambonz-background-listen']);
+  t.ok(quoted.startsWith("'{") && quoted.endsWith("}'"), 'wrapped in single quotes once');
+  t.notOk(quoted.slice(1, -1).includes("'"), 'no single quote inside the quoted payload');
+  const parsed = JSON.parse(quoted.slice(1, -1));
+  t.deepEqual(parsed.hints, ['Dr. ONeils office', 'back  front', 'a b  c'], 'spaces kept, quote and pipe removed');
+  t.end();
+});
+
+test('speech update: a failed send is logged and dropped, the handler never throws', async(t) => {
+  let h = updateHarness();
+  h.ep.sendResult = () => Promise.reject(new Error('socket gone'));
+  await h.command({listen_id: 'abc123def456', hints: ['a']});
+  await tick();
+  t.ok(h.logs.includes('TaskListen: speech update send failed, dropped'), 'send failure logged');
+
+  h = updateHarness();
+  h.ep.forkAudioSendText = () => { throw new Error('sync throw'); };
+  let threw = false;
+  try { await h.command({listen_id: 'abc123def456', hints: ['a']}); } catch (e) { threw = true; }
+  t.notOk(threw, 'a synchronous throw does not escape _onCommand');
+
+  h = updateHarness();
+  h.cs.backgroundTaskManager = {getTask() { throw new Error('boom'); }};
+  threw = false;
+  try { await h.command({listen_id: 'abc123def456', hints: ['a']}); } catch (e) { threw = true; }
+  t.notOk(threw, 'a throwing task lookup does not escape _onCommand');
+  t.doesNotThrow(() => handleSpeechUpdate({}, {hints: []}), 'a call session with no logger does not throw');
+  t.end();
+});
+
+test('speech update: logs carry counts only, never hint content', async(t) => {
+  const h = updateHarness();
+  await h.command({listen_id: 'abc123def456', update_id: 4, hints: ['Zebra Clinic', 'Dr. Quimby']});
+  await h.command({listen_id: 'nope', hints: ['Zebra Clinic']});
+  await h.command({listen_id: 'abc123def456', hints: [42, 'Zebra Clinic']});
+  const all = h.logs.join('\n');
+  t.notOk(/Zebra|Quimby|a\.example/.test(all), 'no hint words and no listen url in any log line');
+  t.end();
+});
+
+test('speech update: the analyzer\'s hints_update event (kind speech, no turn, has seq) is admitted and relayed as is, no cut', (t) => {
+  const log = [];
+  const {task, ep} = makeListen({speech: {mode: 'drive', listen_id: 'abc123def456'}}, makeCs(log));
+  const hintsUpdate = {kind: 'speech', event: 'hints_update', stream_id: 's1', seq: 4, update_id: 3, after_turn: 5,
+    result: 'applied', hint_count: 12, ack_ms: 85};
+  t.ok(admitSpeechEvent(createAdmission(), hintsUpdate), 'admitSpeechEvent admits it');
+  /* an earlier turn's start and end, then the hints_update between turns: nothing it does may disturb admission */
+  ep.emit(ListenEvents.JsonMessage, frame(ev('speech_started', {stream_id: 's1', seq: 1, turn: 5})));
+  ep.emit(ListenEvents.JsonMessage, frame(ev('turn_ended', {stream_id: 's1', seq: 2, turn: 5})));
+  const killsBefore = kills(log);
+  ep.emit(ListenEvents.JsonMessage, frame({...hintsUpdate, seq: 3}));
+  t.equal(kills(log), killsBefore, 'no kill');
+  const relays = log.filter((e) => e.type === 'verb:status' && e.params.speech.event === 'hints_update');
+  t.equal(relays.length, 1, 'relayed once');
+  t.deepEqual(relays[0].params.speech, {...hintsUpdate, seq: 3}, 'body unchanged');
+  t.equal(relays[0].params.cut, undefined, 'no cut field');
+  t.equal(relays[0].params.listen_id, 'abc123def456');
+  ep.emit(ListenEvents.JsonMessage, frame(ev('speech_started', {stream_id: 's1', seq: 4, turn: 6})));
+  t.equal(kills(log), killsBefore + 1, 'the next real turn start still cuts');
+  t.ok(task.speechMode, 'drive mode');
+  t.end();
+});
