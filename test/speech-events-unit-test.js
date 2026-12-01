@@ -1284,7 +1284,7 @@ test('fork timing: beep-only listen with record keeps acting on connect_failed (
  * speech listen's fork. Real CallSession._onCommand, real listen task, real drachtio-fsmrf forkAudioSendText.
  */
 const CallSession = require('../lib/session/call-session');
-const {sanitizeHints, handleSpeechUpdate} = require('../lib/utils/speech-update');
+const {sanitizeHints, handleSpeechUpdate, commandDataForLog} = require('../lib/utils/speech-update');
 
 function updateHarness({mode = 'drive', listenId = 'abc123def456', metadata, connected = true} = {}) {
   const logs = [];
@@ -1473,5 +1473,22 @@ test('speech update: the analyzer\'s hints_update event (kind speech, no turn, h
   ep.emit(ListenEvents.JsonMessage, frame(ev('speech_started', {stream_id: 's1', seq: 4, turn: 6})));
   t.equal(kills(log), killsBefore + 1, 'the next real turn start still cuts');
   t.ok(task.speechMode, 'drive mode');
+  t.end();
+});
+
+test('speech update: the command debug log carries counts, never hint words', (t) => {
+  const data = {listen_id: 'abc123def456', update_id: 2, after_turn: 1, hints: ['Smith', 'after work']};
+  const logged = commandDataForLog('speech:update', data);
+  t.deepEqual(logged, {listen_id: 'abc123def456', update_id: 2, after_turn: 1, hints: 2}, 'counts only');
+  t.notOk(JSON.stringify(logged).includes('Smith'), 'no hint word');
+  t.deepEqual(commandDataForLog('speech:update', 'x'), {invalid: true}, 'invalid data');
+  const other = [{verb: 'say'}];
+  t.equal(commandDataForLog('redirect', other), other, 'other commands unchanged');
+  t.end();
+});
+
+test('speech update: _onCommand logs a speech:update command without its hint words', async(t) => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../lib/session/call-session.js'), 'utf8');
+  t.ok(src.includes('data: commandDataForLog(command, data)'), '_onCommand debug line goes through commandDataForLog');
   t.end();
 });
