@@ -77,6 +77,16 @@ test('log-phi: an invalid websocket message is not logged at info', (t) => {
   t.end();
 });
 
+test('log-phi: an amd decision\'s greeting transcript is not logged at info', (t) => {
+  const {logger, lines} = captureLogger();
+  const task = makeTask(logger, {config: {amd: {actionHook: '/amd'}}});
+  task.performHook = () => Promise.resolve();
+  task._onAmdEvent({}, {type: 'amd_human_detected', reason: 'short greeting', greeting: 'hi this is private name'});
+  t.ok(lines.info.some((l) => l.includes('amd_human_detected')), 'decision at info');
+  t.ok(!lines.info.join().includes('private name'), 'greeting not at info');
+  t.end();
+});
+
 test('amd and beep utils never use this.logger in their module-level arrow functions', (t) => {
   for (const f of ['lib/utils/amd-utils.js', 'lib/utils/beep-utils.js']) {
     const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
