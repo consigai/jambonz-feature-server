@@ -7,6 +7,7 @@ require('./unit-tests');
 require('./speech-events-unit-test');
 require('./process-monitor-unit-test');
 require('./log-phi-unit-test');
+require('./beep-utils-unit-test');
 require('./docker_start');
 require('./create-test-db');
 require('./account-validation-tests');
