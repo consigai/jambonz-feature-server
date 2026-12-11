@@ -76,3 +76,14 @@ test('log-phi: an invalid websocket message is not logged at info', (t) => {
   t.ok(lines.debug.join().includes('private words'), 'content at debug');
   t.end();
 });
+
+test('amd and beep utils never use this.logger in their module-level arrow functions', (t) => {
+  for (const f of ['lib/utils/amd-utils.js', 'lib/utils/beep-utils.js']) {
+    const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    const start = src.indexOf('module.exports = (logger)');
+    t.ok(start > 0, `${f} exports a logger factory`);
+    t.notOk(/this\.(logger|vendor)\b/.test(src.slice(start).replace(/\/\/.*$/gm, '')),
+      `${f}: no this.logger (this is not the logger there: a TypeError inside a catch handler)`);
+  }
+  t.end();
+});
