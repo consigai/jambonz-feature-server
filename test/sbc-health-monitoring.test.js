@@ -252,6 +252,49 @@ test('SBC Health Monitor - concurrent removals keep the last SBC', async (t) => 
   t.end();
 });
 
+// CONSIG: SBC-HEALTH. drachtio-srf emits the SBC's 200 OK in the same synchronous loop as the
+// "request sent" callback when both arrive in one TCP chunk. The old `await srf.request()` attached the
+// 'response' listener a microtask too late, so the 200 OK was lost and counted as a timeout.
+test('SBC Health Monitor - sendPing counts a 200 OK that arrives in the same tick as the send', async(t) => {
+  const Emitter = require('events');
+  const warnings = [];
+  const logger = {info: () => {}, warn: (m) => warnings.push(m), error: () => {}};
+  const monitor = new SbcHealthMonitor(logger, {enabled: true, maxFailedPings: 3, timeoutMs: 50});
+  const sbc = '10.0.113.100:5060';
+  let sent;
+  const srf = {
+    request: (uri, opts, cb) => {
+      sent = {uri, opts};
+      const req = new Emitter();
+      cb(null, req); // drachtio "response|<msgId>|OK" for the send ...
+      req.emit('response', {status: 200}); // ... and the SIP 200 OK, parsed in the same loop
+      return srf;
+    }
+  };
+
+  // Seed one failure so a counted 200 OK shows up as a cleared counter.
+  monitor.handleFailedPing(sbc, 'timeout');
+  warnings.length = 0;
+
+  await monitor.sendPing(srf, sbc, {'X-FS-Status': 'open'});
+  t.equals(sent.uri, `sip:${sbc}`, 'OPTIONS sent to the SBC');
+  t.equals(sent.opts.method, 'OPTIONS', 'method is OPTIONS');
+  t.equals(sent.opts.headers['X-FS-Status'], 'open', 'headers passed through');
+  await new Promise((r) => setTimeout(r, 100));
+  t.equals(Object.keys(monitor.getHealthStatus()).length, 0, 'same-tick 200 OK counted as success');
+  t.equals(monitor.pendingTimeouts.size, 0, 'no timeout left armed');
+  t.equals(warnings.length, 0, 'no "failed ping (reason: timeout)" logged');
+
+  // A send failure is counted once, and sendPing still resolves.
+  const failing = {request: (uri, opts, cb) => cb(new Error('socket destroyed'))};
+  await monitor.sendPing(failing, sbc, {});
+  t.equals(monitor.healthTracker.get(sbc), 1, 'send error counted as one failure');
+  t.equals(monitor.pendingTimeouts.size, 0, 'no timeout armed after a send error');
+
+  monitor.cleanup();
+  t.end();
+});
+
 test('SBC Pinger Integration - health monitor initialization', async (t) => {
   const mockLogger = {
     info: sinon.stub(),
