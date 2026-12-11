@@ -221,6 +221,37 @@ const createMockSrf = () => ({
   }
 });
 
+// CONSIG: SBC-HEALTH. The pinger starts one removeUnhealthySbc per flagged SBC without awaiting them
+// (lib/utils/sbc-pinger.js removal pass), so the last-SBC check must hold for removals still in flight.
+test('SBC Health Monitor - concurrent removals keep the last SBC', async (t) => {
+  const logger = {info: () => {}, warn: () => {}, error: () => {}};
+  const monitor = new SbcHealthMonitor(logger, {
+    enabled: true,
+    maxFailedPings: 1,
+    preventLastSbcRemoval: true
+  });
+  const sbcList = ['10.0.0.1:5060', '10.0.0.2:5060'];
+  const removedFromRedis = [];
+  const removeFromSet = async(setName, sbc) => {
+    await new Promise((resolve) => setImmediate(resolve));
+    removedFromRedis.push(sbc);
+  };
+
+  for (const sbc of sbcList) monitor.onPingError(sbc, new Error('timeout'));
+  const toRemove = monitor.getSbcsToRemove();
+  t.equals(toRemove.length, 2, 'both SBCs are flagged');
+
+  // same call pattern as the pinger's removal pass
+  const results = await Promise.all(toRemove.map((sbc) => monitor.removeUnhealthySbc(sbc, sbcList, removeFromSet)));
+
+  t.equals(sbcList.length, 1, 'one SBC is left in the local list');
+  t.equals(removedFromRedis.length, 1, 'only one SBC was removed from the redis set');
+  t.deepEquals(results.map((r) => r.reason).sort(), ['health_check_failure', 'last_sbc_protection'],
+    'the second removal is refused by the last-SBC protection');
+  monitor.cleanup();
+  t.end();
+});
+
 test('SBC Pinger Integration - health monitor initialization', async (t) => {
   const mockLogger = {
     info: sinon.stub(),
