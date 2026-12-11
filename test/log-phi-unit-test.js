@@ -35,3 +35,21 @@ test('log-phi: no transcription event or app response is logged at info', (t) =>
   }
   t.end();
 });
+
+test('log-phi: HttpRequestor never logs the hook\'s basic-auth credentials', async(t) => {
+  const sinon = require('sinon');
+  const {createMockedRequestors} = require('./utils/test-mocks');
+  const {HttpRequestor, cleanup} = createMockedRequestors();
+  const logged = [];
+  const logger = {info: () => {}, error: () => {}, debug: (...args) => logged.push(JSON.stringify(args))};
+  const hook = {url: 'http://localhost/test', method: 'POST', username: 'hookuser', password: 'hookpass'};
+  const requestor = new HttpRequestor(logger, 'AC123', hook, 'secret');
+  sinon.stub(requestor.client, 'request').resolves({statusCode: 204, headers: {}, body: {}});
+  await requestor.request('verb:hook', hook, {foo: 'bar'});
+  const creds = Buffer.from('hookuser:hookpass').toString('base64');
+  t.ok(requestor.client.request.getCall(0).args[0].headers.Authorization.includes(creds), 'credentials still sent');
+  t.ok(logged.length > 0, 'request was logged');
+  t.ok(!logged.join().includes(creds), 'credentials not logged');
+  cleanup(requestor);
+  t.end();
+});
