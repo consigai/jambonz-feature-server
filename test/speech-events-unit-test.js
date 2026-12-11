@@ -1521,3 +1521,20 @@ test('restart: stop while the next speech start waits for the old stop cancels t
   t.notOk(ep.attached.has('jambonz-background-listen'), 'no fork left attached');
   t.end();
 });
+
+test('listen timer: a kill during the fork start leaves no maxLength timer behind', async(t) => {
+  const {ep, cs} = makeCall();
+  let finishStart;
+  ep.forkAudioStart = () => new Promise((resolve) => finishStart = resolve);
+  const task = makeTask({error: noop, info: noop, debug: noop},
+    {listen: {url: 'wss://a.example/stream', maxLength: 30}});
+  task.bugname = 'jambonz-background-listen';
+  const done = task.exec(cs, {ep});
+  while (!finishStart) await tick();
+  await task.kill(cs);
+  finishStart();
+  await done;
+  t.notOk(task._timer, 'no timer armed after the kill');
+  task._clearTimer();
+  t.end();
+});
