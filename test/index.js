@@ -9,6 +9,7 @@ require('./beep-utils-unit-test');
 require('./transcribe-kill-unit-test');
 require('./dial-outbound-sbc-config-unit-test');
 require('./say-short-tts-unit-test');
+require('./process-monitor-unit-test');
 require('./docker_start');
 require('./create-test-db');
 require('./account-validation-tests');
