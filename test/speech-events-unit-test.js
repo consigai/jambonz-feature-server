@@ -243,6 +243,21 @@ test('listen wiring: disconnect relays one stream_closed (disconnected), not tas
   t.end();
 });
 
+test('listen wiring: disconnect kills with the call session, not the FreeSWITCH event', async(t) => {
+  const log = [];
+  const cs = makeCs(log);
+  const {task, ep} = makeListen(undefined, cs);
+  task.notifyTaskDone = noop;
+  const killedWith = [];
+  task.transcribeTask = {kill: async(arg) => killedWith.push(arg)};
+  const fsEvent = {getHeader: noop};
+  ep.emit(ListenEvents.Disconnect, fsEvent);
+  await new Promise((resolve) => setImmediate(resolve));
+  t.equal(killedWith.length, 1, 'nested transcribe task killed once');
+  t.equal(killedWith[0], cs, 'nested kill got the call session');
+  t.end();
+});
+
 test('listen wiring: disconnect without speech mode sends nothing', (t) => {
   const log = [];
   const {task, ep} = makeListen(undefined, makeCs(log));
