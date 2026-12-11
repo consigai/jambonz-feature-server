@@ -1570,3 +1570,27 @@ test('call end: stopAll during a speech listen start, or its wait for the old st
   }
   t.end();
 });
+
+// CONSIG: LISTEN-PROMISE-CATCH.
+test('listen audio: a failed playDone send and a failed kill_audio uuid_break are logged, not unhandled', async(t) => {
+  const logged = [];
+  const logger = {error: noop, debug: noop, info: (obj, msg) => logged.push(msg)};
+  const task = makeTask(logger, {listen: {url: 'ws://127.0.0.1/x'}});
+  const rejections = [];
+  const onRejection = (reason) => rejections.push(reason);
+  process.on('unhandledRejection', onRejection);
+  const ep = {
+    uuid: 'ep-uuid-1',
+    play: async() => ({playbackSeconds: 1}),
+    forkAudioSendText: () => Promise.reject(new Error('fork gone')),
+    api: () => Promise.reject(new Error('no such channel'))
+  };
+  await task._playAudio(ep, {file: 'x.wav', id: 'p1'}, logger);
+  task._onKillAudio(ep);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  process.removeListener('unhandledRejection', onRejection);
+  t.equal(rejections.length, 0, 'no unhandled rejection');
+  t.ok(logged.includes('Error sending playDone'), 'playDone send failure logged');
+  t.ok(logged.includes('Error in uuid_break on kill_audio'), 'uuid_break failure logged');
+  t.end();
+});
