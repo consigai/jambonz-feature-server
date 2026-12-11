@@ -1538,3 +1538,35 @@ test('listen timer: a kill during the fork start leaves no maxLength timer behin
   task._clearTimer();
   t.end();
 });
+
+test('call end: stopAll during a speech listen start, or its wait for the old stop, leaves nothing running', async(t) => {
+  /* the call ends while the start is in flight */
+  {
+    const {ep, cs, mgr} = makeCall();
+    attachRule(ep);
+    slowPreconditions(cs, ep);
+    const pending = startSpeech(mgr, 'L1');
+    mgr.stopAll();
+    const a = await pending;
+    await tick();
+    t.equal(a, undefined, 'in-flight start cancelled');
+    t.equal(mgr.count(), 0, 'nothing tracked after call end');
+    t.notOk(ep.attached.has('jambonz-background-listen'), 'no fork left attached');
+  }
+  /* the call ends while a restart waits for the old listen's stop */
+  {
+    const {ep, mgr} = makeCall();
+    attachRule(ep);
+    await startSpeech(mgr, 'L1');
+    await tick();
+    mgr.stop('listen');
+    const pending = startSpeech(mgr, 'L2');
+    mgr.stopAll();
+    const b = await pending;
+    await tick();
+    t.equal(b, undefined, 'waiting start cancelled');
+    t.equal(mgr.count(), 0, 'nothing tracked after call end');
+    t.notOk(ep.attached.has('jambonz-background-listen'), 'no fork left attached');
+  }
+  t.end();
+});
