@@ -340,6 +340,33 @@ test('SBC Health Monitor - a late reply cannot clear the next ping\'s timeout', 
   t.end();
 });
 
+// CONSIG: SBC-HEALTH-CAP. The last SBC kept by protection keeps failing; its count stays at the threshold.
+test('SBC Health Monitor - a kept last SBC\'s failure count is capped at the threshold', async(t) => {
+  const warnings = [];
+  const logger = {info: () => {}, warn: (m) => warnings.push(m), error: () => {}};
+  const monitor = new SbcHealthMonitor(logger, {enabled: true, maxFailedPings: 3, timeoutMs: 50});
+  const sbc = '10.0.113.103:5060';
+  const sbcList = [sbc];
+  const removeFromSet = sinon.stub().resolves();
+
+  for (let i = 0; i < 6; i++) {
+    monitor.handleFailedPing(sbc, 'timeout');
+    const result = await monitor.removeUnhealthySbc(sbc, sbcList, removeFromSet);
+    if (i >= 2) t.equals(result.reason, 'last_sbc_protection', `round ${i + 1}: kept as the last SBC`);
+  }
+  t.equals(monitor.healthTracker.get(sbc), 1003, 'count stays at the threshold (flagged)');
+  t.deepEquals(monitor.getSbcsToRemove(), [sbc], 'still flagged for removal');
+  const failLines = warnings.filter((m) => m.includes('failed ping'));
+  t.equals(failLines.length, 6, 'every failure still logged');
+  t.ok(failLines.slice(2).every((m) => m.includes('failed ping 3/3')), 'logged as 3/3, not 1004/3');
+  t.ok(removeFromSet.notCalled, 'never removed');
+
+  monitor.onPingResponse(sbc, 200);
+  t.notOk(monitor.healthTracker.has(sbc), 'a success still clears it');
+  monitor.cleanup();
+  t.end();
+});
+
 test('SBC Pinger Integration - health monitor initialization', async (t) => {
   const mockLogger = {
     info: sinon.stub(),
