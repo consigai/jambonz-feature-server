@@ -295,6 +295,51 @@ test('SBC Health Monitor - sendPing counts a 200 OK that arrives in the same tic
   t.end();
 });
 
+// CONSIG: SBC-HEALTH-ROUND. With a ping interval shorter than the ping timeout, the next ping used to clear
+// the previous ping's timeout without counting it, and a late reply cleared the next ping's timeout.
+test('SBC Health Monitor - interval shorter than timeout: an unanswered ping still counts', async(t) => {
+  const logger = {info: () => {}, warn: () => {}, error: () => {}};
+  const monitor = new SbcHealthMonitor(logger, {enabled: true, maxFailedPings: 3, timeoutMs: 200});
+  const sbc = '10.0.113.101:5060';
+
+  // Three rounds 20 ms apart against a silent SBC: each new ping counts the unanswered previous one.
+  for (let i = 0; i < 3; i++) {
+    monitor.beforePing(sbc);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  t.equals(monitor.healthTracker.get(sbc), 2, 'two unanswered pings counted before the third times out');
+  await new Promise((r) => setTimeout(r, 250));
+  t.deepEquals(monitor.getSbcsToRemove(), [sbc], 'third timeout reaches the threshold');
+  t.equals(monitor.pendingTimeouts.size, 0, 'no timeout left armed');
+  monitor.cleanup();
+  t.end();
+});
+
+test('SBC Health Monitor - a late reply cannot clear the next ping\'s timeout', async(t) => {
+  const logger = {info: () => {}, warn: () => {}, error: () => {}};
+  const monitor = new SbcHealthMonitor(logger, {enabled: true, maxFailedPings: 3, timeoutMs: 50});
+  const sbc = '10.0.113.102:5060';
+
+  const first = monitor.beforePing(sbc);
+  const second = monitor.beforePing(sbc); // previous ping unanswered: one failure
+  t.equals(monitor.healthTracker.get(sbc), 1, 'unanswered first ping counted');
+  monitor.onPingResponse(sbc, 200, first); // late reply to the first ping
+  t.equals(monitor.pendingTimeouts.get(sbc), second, 'second ping\'s timeout still armed');
+  t.equals(monitor.healthTracker.get(sbc), 1, 'late reply neither clears nor adds');
+  await new Promise((r) => setTimeout(r, 100));
+  t.equals(monitor.healthTracker.get(sbc), 2, 'second ping times out and is counted');
+
+  // The healthy path is unchanged: a reply to the latest ping clears its timeout and the counter.
+  const third = monitor.beforePing(sbc);
+  monitor.onPingResponse(sbc, 200, third);
+  t.equals(monitor.pendingTimeouts.size, 0, 'own reply clears its timeout');
+  t.notOk(monitor.healthTracker.has(sbc), 'own reply clears the counter');
+  await new Promise((r) => setTimeout(r, 100));
+  t.notOk(monitor.healthTracker.has(sbc), 'nothing counted later');
+  monitor.cleanup();
+  t.end();
+});
+
 test('SBC Pinger Integration - health monitor initialization', async (t) => {
   const mockLogger = {
     info: sinon.stub(),
