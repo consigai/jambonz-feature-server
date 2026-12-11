@@ -54,3 +54,22 @@ test('beep-utils: a failed avmd_stop is logged, not an unhandled rejection', asy
   t.ok(logged.some(([, msg]) => msg === 'Error stopping avmd'), 'the avmd_stop error is logged');
   t.end();
 });
+
+test('beep-utils: a sticky detector keeps reporting when Event-Sequence gains a digit', async(t) => {
+  const {startBeep} = require('../lib/utils/beep-utils')(logger);
+  const cs = makeCall();
+  const ep = makeEp();
+  const task = makeTask({sticky: true});
+  const beeps = [];
+  task.on('beep', (evt) => beeps.push(evt));
+
+  await startBeep(cs, ep, task);
+  ep.emit(AvmdEvents.Beep, {}, fsEvent(99998));
+  ep.emit(AvmdEvents.Beep, {}, fsEvent(99998));
+  ep.emit(AvmdEvents.Beep, {}, fsEvent(100001));
+  ep.emit(AvmdEvents.Beep, {}, fsEvent(100001));
+
+  t.equal(beeps.length, 2, 'the duplicate of each event is dropped and the 6-digit sequence is not');
+  t.deepEqual(beeps[0], {type: 'amd_tone_detected', frequency: 1000, variance: 2}, 'beep payload');
+  t.end();
+});
