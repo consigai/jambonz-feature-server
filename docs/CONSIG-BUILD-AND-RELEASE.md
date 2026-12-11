@@ -80,7 +80,7 @@ What runs on this Mac (run on 2026-11-26 on `feat/listen-speech-events`: 368 pas
 ```shell
 cd <your worktree>
 ENVS=$(node -p "require('./package.json').scripts.test.replace(/ node test\/ *\$/,'')")
-eval "$ENVS node -e \"for (const f of ['ws-requestor-retry-unit-test','test_ws_retry_comprehensive','ws-requestor-unit-test','http-requestor-retry-test','http-requestor-unit-test','unit-tests','speech-events-unit-test','sdp-utils-test']) require('./test/'+f)\""
+eval "$ENVS node -e \"for (const f of ['ws-requestor-retry-unit-test','test_ws_retry_comprehensive','ws-requestor-unit-test','http-requestor-retry-test','http-requestor-unit-test','unit-tests','speech-events-unit-test','beep-utils-unit-test','sdp-utils-test']) require('./test/'+f)\""
 npm run test:redis-failover
 node test/sbc-health-monitoring.test.js     # 24 pass, 2 fail on the untouched head today; compare, do not expect green
 ```
