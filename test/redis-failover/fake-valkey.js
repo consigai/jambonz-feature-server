@@ -2,7 +2,7 @@
  failover() turns every open connection into a connection to the demoted primary: writes get
  READONLY. New connections reach the new primary, as the primary endpoint's DNS name does after
  a failover. With closeAfterReadonly the server drops the connection after the READONLY reply,
- which ElastiCache does; Valkey itself keeps it open. Only the commands the tests use exist. */
+ which ElastiCache does; Valkey itself keeps it open. stick() makes every connection read-only. Only the commands the tests use exist. */
 const net = require('net');
 
 const WRITES = new Set(['set', 'setex', 'del', 'zadd', 'zrem', 'zremrangebyscore', 'sadd', 'srem',
@@ -66,7 +66,7 @@ function createFakeValkey({closeAfterReadonly = false} = {}) {
         const [args] = parsed;
         buf = parsed[1];
         args[0] = args[0].toLowerCase();
-        if (epoch < state.epoch && WRITES.has(args[0])) {
+        if ((epoch < state.epoch || state.stuck) && WRITES.has(args[0])) {
           state.readonlyReplies++;
           socket.write('-READONLY You can\'t write against a read only replica.\r\n');
           if (closeAfterReadonly) return socket.end();
@@ -82,6 +82,8 @@ function createFakeValkey({closeAfterReadonly = false} = {}) {
     state,
     listen: () => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port))),
     failover: () => { state.epoch++; },
+    /* every connection, new ones included, answers writes with READONLY (an endpoint that never becomes primary) */
+    stick: (stuck = true) => { state.stuck = stuck; },
     close: () => new Promise((resolve) => {
       state.sockets.forEach((s) => s.destroy());
       server.close(resolve);

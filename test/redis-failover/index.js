@@ -9,15 +9,17 @@ const ROOT = path.join(__dirname, '..', '..');
 const noop = () => {};
 const makeLogger = () => {
   const warnings = [];
-  return {warnings, info: noop, debug: noop, error: noop, warn: (obj, msg) => warnings.push({obj, msg})};
+  const errors = [];
+  return {warnings, errors, info: noop, debug: noop, error: (obj, msg) => errors.push({obj, msg}),
+    warn: (obj, msg) => warnings.push({obj, msg})};
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* the same helpers the service uses, pointed at the fake */
-const connect = async(fake, port, {follow = true} = {}) => {
+const connect = async(fake, port, {follow = true, opts} = {}) => {
   const logger = makeLogger();
   const helpers = require('@jambonz/realtimedb-helpers')({host: '127.0.0.1', port}, logger);
-  if (follow) followFailover(helpers.client, logger);
+  if (follow) followFailover(helpers.client, logger, opts);
   await helpers.client.ping();
   return {...helpers, logger};
 };
@@ -71,6 +73,39 @@ test('failover, Valkey: without followFailover the client stays on the demoted p
       }
       await sleep(50);
       t.equal(fake.state.connections, 1, 'never reconnected');
+    } finally {
+      client.disconnect();
+      await fake.close();
+    }
+    t.end();
+  });
+
+/* CONSIG: VALKEY-FAILOVER. Without a bound, ioredis resends after every READONLY forever. */
+test('endpoint that never becomes writable: resends stop after the window and the error surfaces',
+  async(t) => {
+    const fake = createFakeValkey();
+    const port = await fake.listen();
+    const opts = {resendWindowMs: 200, streakGapMs: 1000};
+    const {client, addKey, logger} = await connect(fake, port, {opts});
+    try {
+      fake.stick();
+      const started = Date.now();
+      await client.setex('stuck', 60, 'x').then(() => t.fail('write succeeded'),
+        (err) => t.ok(err.message.startsWith('READONLY'), 'the write is rejected with READONLY'));
+      const elapsed = Date.now() - started;
+      t.ok(elapsed >= 200 && elapsed < 5000, `rejected after the resend window (${elapsed} ms)`);
+      t.ok(fake.state.readonlyReplies > 1, `resent during the window (${fake.state.readonlyReplies} READONLY replies)`);
+      const gaveUp = () => logger.errors.filter((e) => /without resending/.test(e.msg)).length;
+      t.equal(gaveUp(), 1, 'giving up is logged once');
+      const replies = fake.state.readonlyReplies;
+      await client.setex('stuck2', 60, 'x').then(() => t.fail('write succeeded'),
+        (err) => t.ok(err.message.startsWith('READONLY'), 'a later write in the same streak fails fast'));
+      t.equal(fake.state.readonlyReplies, replies + 1, 'and is not resent');
+      t.equal(gaveUp(), 1, 'still logged only once');
+      fake.stick(false);
+      await sleep(1100);
+      t.equal(await addKey('healed', 'x', 60), 'OK', 'the client recovers once the endpoint is writable');
+      t.equal(fake.state.applied.length, 1, 'only the last write was applied');
     } finally {
       client.disconnect();
       await fake.close();
