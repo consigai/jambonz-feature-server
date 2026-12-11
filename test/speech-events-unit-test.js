@@ -243,6 +243,21 @@ test('listen wiring: disconnect relays one stream_closed (disconnected), not tas
   t.end();
 });
 
+test('listen wiring: disconnect kills with the call session, not the FreeSWITCH event', async(t) => {
+  const log = [];
+  const cs = makeCs(log);
+  const {task, ep} = makeListen(undefined, cs);
+  task.notifyTaskDone = noop;
+  const killedWith = [];
+  task.transcribeTask = {kill: async(arg) => killedWith.push(arg)};
+  const fsEvent = {getHeader: noop};
+  ep.emit(ListenEvents.Disconnect, fsEvent);
+  await new Promise((resolve) => setImmediate(resolve));
+  t.equal(killedWith.length, 1, 'nested transcribe task killed once');
+  t.equal(killedWith[0], cs, 'nested kill got the call session');
+  t.end();
+});
+
 test('listen wiring: disconnect without speech mode sends nothing', (t) => {
   const log = [];
   const {task, ep} = makeListen(undefined, makeCs(log));
@@ -1493,5 +1508,104 @@ test('speech update: the command debug log carries counts, never hint words', (t
 test('speech update: _onCommand logs a speech:update command without its hint words', async(t) => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '../lib/session/call-session.js'), 'utf8');
   t.ok(src.includes('data: commandDataForLog(command, data)'), '_onCommand debug line goes through commandDataForLog');
+  t.end();
+});
+
+/* A stop that arrives while a speech start waits for the previous stop must not be lost */
+test('restart: stop while the next speech start waits for the old stop cancels that start', async(t) => {
+  const {ep, mgr} = makeCall();
+  attachRule(ep);
+  await startSpeech(mgr, 'L1');
+  await tick();
+  const stop = ep.forkAudioStop;
+  let release;
+  ep.forkAudioStop = (b) => {
+    ep.forkAudioStop = stop;
+    return new Promise((resolve) => release = () => resolve(stop(b)));
+  };
+  mgr.stop('listen');
+  /* the application restarts the speech listen, then turns it off before the old stop settles */
+  const next = startSpeech(mgr, 'L2');
+  await tick();
+  mgr.stop('listen');
+  release();
+  const b = await next;
+  await tick();
+  t.equal(b, undefined, 'the start is cancelled');
+  t.notOk(mgr.isTaskRunning('listen'), 'no speech listen tracked');
+  t.notOk(ep.attached.has('jambonz-background-listen'), 'no fork left attached');
+  t.end();
+});
+
+test('listen timer: a kill during the fork start leaves no maxLength timer behind', async(t) => {
+  const {ep, cs} = makeCall();
+  let finishStart;
+  ep.forkAudioStart = () => new Promise((resolve) => finishStart = resolve);
+  const task = makeTask({error: noop, info: noop, debug: noop},
+    {listen: {url: 'wss://a.example/stream', maxLength: 30}});
+  task.bugname = 'jambonz-background-listen';
+  const done = task.exec(cs, {ep});
+  while (!finishStart) await tick();
+  await task.kill(cs);
+  finishStart();
+  await done;
+  t.notOk(task._timer, 'no timer armed after the kill');
+  task._clearTimer();
+  t.end();
+});
+
+test('call end: stopAll during a speech listen start, or its wait for the old stop, leaves nothing running', async(t) => {
+  /* the call ends while the start is in flight */
+  {
+    const {ep, cs, mgr} = makeCall();
+    attachRule(ep);
+    slowPreconditions(cs, ep);
+    const pending = startSpeech(mgr, 'L1');
+    mgr.stopAll();
+    const a = await pending;
+    await tick();
+    t.equal(a, undefined, 'in-flight start cancelled');
+    t.equal(mgr.count(), 0, 'nothing tracked after call end');
+    t.notOk(ep.attached.has('jambonz-background-listen'), 'no fork left attached');
+  }
+  /* the call ends while a restart waits for the old listen's stop */
+  {
+    const {ep, mgr} = makeCall();
+    attachRule(ep);
+    await startSpeech(mgr, 'L1');
+    await tick();
+    mgr.stop('listen');
+    const pending = startSpeech(mgr, 'L2');
+    mgr.stopAll();
+    const b = await pending;
+    await tick();
+    t.equal(b, undefined, 'waiting start cancelled');
+    t.equal(mgr.count(), 0, 'nothing tracked after call end');
+    t.notOk(ep.attached.has('jambonz-background-listen'), 'no fork left attached');
+  }
+  t.end();
+});
+
+// CONSIG: LISTEN-PROMISE-CATCH.
+test('listen audio: a failed playDone send and a failed kill_audio uuid_break are logged, not unhandled', async(t) => {
+  const logged = [];
+  const logger = {error: noop, debug: noop, info: (obj, msg) => logged.push(msg)};
+  const task = makeTask(logger, {listen: {url: 'ws://127.0.0.1/x'}});
+  const rejections = [];
+  const onRejection = (reason) => rejections.push(reason);
+  process.on('unhandledRejection', onRejection);
+  const ep = {
+    uuid: 'ep-uuid-1',
+    play: async() => ({playbackSeconds: 1}),
+    forkAudioSendText: () => Promise.reject(new Error('fork gone')),
+    api: () => Promise.reject(new Error('no such channel'))
+  };
+  await task._playAudio(ep, {file: 'x.wav', id: 'p1'}, logger);
+  task._onKillAudio(ep);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  process.removeListener('unhandledRejection', onRejection);
+  t.equal(rejections.length, 0, 'no unhandled rejection');
+  t.ok(logged.includes('Error sending playDone'), 'playDone send failure logged');
+  t.ok(logged.includes('Error in uuid_break on kill_audio'), 'uuid_break failure logged');
   t.end();
 });
