@@ -25,8 +25,8 @@
     "jslint:fix": "eslint app.js tracer.js lib --fix"
   },
   "dependencies": {
-    "@aws-sdk/client-auto-scaling": "^3.549.0",
-    "@aws-sdk/client-sns": "^3.549.0",
+    "@aws-sdk/client-auto-scaling": "~3.967.0",
+    "@aws-sdk/client-sns": "~3.967.0",
     "@jambonz/db-helpers": "^0.9.6",
     "@jambonz/http-health-check": "^0.0.1",
     "@jambonz/mw-registrar": "^0.2.7",
@@ -76,5 +76,15 @@
   "optionalDependencies": {
     "bufferutil": "^4.0.8",
     "utf-8-validate": "^6.0.3"
+  },
+  "overrides": {
+    "@aws-sdk/client-polly": "~3.967.0",
+    "@aws-sdk/client-sts": "~3.967.0",
+    "@aws-sdk/types": "3.965.0",
+    "@aws-sdk/util-locate-window": "3.965.0",
+    "fast-xml-parser": "^5.12.1",
+    "ibm-cloud-sdk-core": {
+      "form-data": "^4.0.6"
+    }
   }
 }
