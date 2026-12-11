@@ -53,3 +53,26 @@ test('log-phi: HttpRequestor never logs the hook\'s basic-auth credentials', asy
   cleanup(requestor);
   t.end();
 });
+
+test('log-phi: an invalid websocket message is not logged at info', (t) => {
+  const proxyquire = require('proxyquire').noCallThru();
+  const sinon = require('sinon');
+  const BaseRequestor = proxyquire('../lib/utils/base-requestor', {
+    '../../': {srf: {locals: {stats: {histogram: () => {}}}}},
+    '@jambonz/time-series': sinon.stub().returns({writeAlerts: async() => {}, AlertType: {}})
+  });
+  const WsRequestor = proxyquire('../lib/utils/ws-requestor', {'./base-requestor': BaseRequestor});
+  const lines = {info: [], debug: []};
+  const logger = {
+    info: (...a) => lines.info.push(JSON.stringify(a)),
+    debug: (...a) => lines.debug.push(JSON.stringify(a)),
+    error: () => {}
+  };
+  const requestor = new WsRequestor(logger, 'AC123', {url: 'ws://localhost/ws'}, 'secret');
+  requestor.request = () => Promise.resolve();
+  requestor._onMessage(Buffer.from('{"type":"command","command":"redirect","data":[{"say":"private words"'), false);
+  t.ok(lines.info.some((l) => l.includes('invalid incoming message')), 'invalid message reported at info');
+  t.ok(!lines.info.join().includes('"content"'), 'message content (a Buffer, logged as bytes) not at info');
+  t.ok(lines.debug.join().includes('private words'), 'content at debug');
+  t.end();
+});
