@@ -1495,3 +1495,29 @@ test('speech update: _onCommand logs a speech:update command without its hint wo
   t.ok(src.includes('data: commandDataForLog(command, data)'), '_onCommand debug line goes through commandDataForLog');
   t.end();
 });
+
+/* A stop that arrives while a speech start waits for the previous stop must not be lost */
+test('restart: stop while the next speech start waits for the old stop cancels that start', async(t) => {
+  const {ep, mgr} = makeCall();
+  attachRule(ep);
+  await startSpeech(mgr, 'L1');
+  await tick();
+  const stop = ep.forkAudioStop;
+  let release;
+  ep.forkAudioStop = (b) => {
+    ep.forkAudioStop = stop;
+    return new Promise((resolve) => release = () => resolve(stop(b)));
+  };
+  mgr.stop('listen');
+  /* the application restarts the speech listen, then turns it off before the old stop settles */
+  const next = startSpeech(mgr, 'L2');
+  await tick();
+  mgr.stop('listen');
+  release();
+  const b = await next;
+  await tick();
+  t.equal(b, undefined, 'the start is cancelled');
+  t.notOk(mgr.isTaskRunning('listen'), 'no speech listen tracked');
+  t.notOk(ep.attached.has('jambonz-background-listen'), 'no fork left attached');
+  t.end();
+});
