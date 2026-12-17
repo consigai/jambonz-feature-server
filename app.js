@@ -204,10 +204,8 @@ async function handle(signal) {
   if (K8S) {
     srf.locals.lifecycleEmitter.operationalState = LifeCycleEvents.ScaleIn;
   }
-  if (getCount() === 0) {
-    logger.info('no calls in progress, exiting');
-    process.exit(0);
-  }
+  // CONSIG: SIGTERM-DRAIN. Also exit when the last call ends, not only when none is up (lib/utils/drain-exit.js).
+  require('./lib/utils/drain-exit').exitWhenDrained({tracker: sessionTracker, logger, waitForIdle: !K8S});
 }
 
 if (JAMBONZ_CLEANUP_INTERVAL_MINS) {
