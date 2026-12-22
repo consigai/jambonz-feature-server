@@ -1,0 +1,38 @@
+--- a/lib/synth-audio.js
++++ b/lib/synth-audio.js
+@@ -967,14 +967,17 @@
+   }
+ 
+   const optimize_streaming_latency = opts.optimize_streaming_latency ?
+-    `?optimize_streaming_latency=${opts.optimize_streaming_latency}` : '';
++    `&optimize_streaming_latency=${opts.optimize_streaming_latency}` : '';
+   try {
+-    const post = bent(`https://${api_uri}`, 'POST', 'buffer', {
++    // CONSIG: PRE-RENDER. The live path defaults the host; this one did not.
++    const post = bent(`https://${api_uri || 'api.elevenlabs.io'}`, 'POST', 'buffer', {
+       'xi-api-key': api_key,
+       'Accept': 'audio/mpeg',
+       'Content-Type': 'application/json'
+     });
+-    const audioContent = await post(`/v1/text-to-speech/${voice}${optimize_streaming_latency}`, {
++    // CONSIG: PRE-RENDER. Raw PCM like the live path: FreeSWITCH plays mp3 files about 10 dB quieter.
++    const path = `/v1/text-to-speech/${voice}?output_format=pcm_8000${optimize_streaming_latency}`;
++    const audioContent = await post(path, {
+       text,
+       model_id,
+       voice_settings: {
+@@ -983,9 +986,13 @@
+       },
+       ...opts
+     });
++    // CONSIG: PRE-RENDER. Never cache a clip with almost no audio (see TTS-SHORT, consigai/outbound#1231).
++    if (audioContent.length < 20 * text.length) {
++      throw new Error(`implausibly short audio: ${audioContent.length} bytes`);
++    }
+     return {
+       audioContent,
+-      extension: 'mp3',
++      extension: 'r8',
+       sampleRate: 8000
+     };
+   } catch (err) {
