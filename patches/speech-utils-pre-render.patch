@@ -1,15 +1,13 @@
 --- a/lib/synth-audio.js
 +++ b/lib/synth-audio.js
-@@ -967,14 +967,17 @@
+@@ -1140,14 +1140,16 @@
    }
  
    const optimize_streaming_latency = opts.optimize_streaming_latency ?
 -    `?optimize_streaming_latency=${opts.optimize_streaming_latency}` : '';
 +    `&optimize_streaming_latency=${opts.optimize_streaming_latency}` : '';
    try {
--    const post = bent(`https://${api_uri}`, 'POST', 'buffer', {
-+    // CONSIG: PRE-RENDER. The live path defaults the host; this one did not.
-+    const post = bent(`https://${api_uri || 'api.elevenlabs.io'}`, 'POST', 'buffer', {
+     const post = bent(`https://${api_uri || 'api.elevenlabs.io'}`, 'POST', 'buffer', {
        'xi-api-key': api_key,
        'Accept': 'audio/mpeg',
        'Content-Type': 'application/json'
@@ -21,7 +19,7 @@
        text,
        model_id,
        voice_settings: {
-@@ -983,9 +986,13 @@
+@@ -1156,9 +1158,13 @@
        },
        ...opts
      });

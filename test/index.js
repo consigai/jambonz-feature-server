@@ -16,6 +16,8 @@ require('./bargein-listener-unit-test');
 require('./drain-exit-unit-test');
 require('./fork-metadata-unit-test');
 require('./pre-render-unit-test');
+require('./tts-tokens-missing-id-test');
+require('./hold-unhold-test');
 require('./docker_start');
 require('./create-test-db');
 require('./account-validation-tests');

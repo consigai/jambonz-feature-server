@@ -1,7 +1,8 @@
 # CONSIG.md: the fork ledger
 
 This repo is `consigai/jambonz-feature-server`, Consig's fork of `jambonz/jambonz-feature-server` (MIT).
-It is based on upstream tag `v0.9.5-8`. Upstream is at `v0.9.15` (checked 2026-11-26).
+It was based on upstream tag `v0.9.5-8`; upstream `main` (`v0.9.15` plus 0a2a708) was merged on 2026-12-22, with Node 24.
+The notes from that merge are in "Merging v0.9.15" below.
 Every Consig change is listed here once. Every Consig block in the code starts with `CONSIG:` and names
 its ledger id, so `grep -rn "CONSIG:" lib` finds all of them and `grep -rn "<ID>" lib` finds one entry.
 
@@ -64,6 +65,25 @@ Not in this tree: branch `consig-0.9.5-8i` (not merged into this branch) adds `T
 - `lib/tasks/transcribe.js`: upstream removes handlers when `exec()` returns (see `TRANSCRIBE-KILL`).
 - `lib/tasks/dial.js`: upstream added `_aLegAlreadyAnswered` and inverted `JAMBONZ_DIAL_PAI_HEADER`, nearby but not on our lines. Still unconditional ingress SBC.
 - Node: upstream `package.json` now says `node >= 24.22.1`. Our `Dockerfile` uses `node:20-alpine`. A catch-up must bump the Dockerfile.
+
+## Merging v0.9.15 (2026-12-22)
+
+What was decided at each point, so the next merge does not have to work it out again:
+
+- `LISTEN-OWNERSHIP`, `RECORD-SAFETY`: kept. The question left open in the ledger is settled: `mod_audio_fork.so` in
+  `drachtio-freeswitch-mrf` 0.9.5-2 and 0.9.6 does not contain the string `media-bugname`, so upstream's `eventIsForOurBug`
+  lets every audio-fork event through and does not protect the recording. We run upstream's filter first; if a later module
+  names the fork, `_ignoreForeignForkEvent` steps aside and the event is handled as upstream does (`fork events (1b)`).
+- `EARLY-RECORD`: upstream took the `record_all_calls` check out of `_initRecord`, so our `force` flag is gone. `earlyMedia:true` stays.
+- `LOG-REDACT`: upstream logs the whole record listen, `wsAuth` password included. Ours logs `listenForLog(listenOpts)`.
+- `EARLY-TRANSCRIBE`: both sides kept in `create-call.js`.
+- `CMD-GUARD`: `mute:status` takes upstream's parsing (`mute_status`), inside our guard.
+- `PRE-RENDER`: the patch is redone for `@jambonz/speech-utils` 1.0.30, which already defaults the ElevenLabs host.
+- `VERB-SPEC-PIN`: the fork's branch with upstream 0.1.13 merged, pinned by commit.
+- `drachtio-srf` and the `overrides` that held Node 20 versions are released: the image is Node 24.
+- Behaviour that changes with the merge: a `dial` passes the caller's `P-Asserted-Identity` on unless the verb says
+  `forwardPAI: false`. `JAMBONZ_DIAL_PAI_HEADER` now means the opposite of what it did at `v0.9.5-8`, so do not use it: set the
+  verb property, which means the same in both versions.
 
 ## Pulling an upstream release
 

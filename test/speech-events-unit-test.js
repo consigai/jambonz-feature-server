@@ -650,9 +650,9 @@ function realEp() {
   ep._conn = {subscribe: noop};
   Object.defineProperty(ep, 'connected', {value: true});
   ep.forkAudioStop = async() => {};
-  /* what FreeSWITCH sends: Event-Subclass only, body optional */
-  ep.fire = (name, body) => ep._onCustomEvent({
-    getHeader: () => name,
+  /* what FreeSWITCH sends: Event-Subclass, body optional, and media-bugname only from modules that name the fork */
+  ep.fire = (name, body, bugname) => ep._onCustomEvent({
+    getHeader: (h) => ({'Event-Subclass': name, 'media-bugname': bugname}[h]),
     getBody: () => (body === undefined ? '' : JSON.stringify(body))
   });
   return ep;
@@ -767,6 +767,22 @@ test('fork events (1): record + speech, far-end disconnect: record keeps running
   t.equal(mgr.getTask('record'), record, 'record still tracked');
   t.notOk(mgr.isTaskRunning('listen'), 'speech listen gone');
   t.ok(owns(ep, record), 'record keeps its handlers');
+  t.end();
+});
+
+test('fork events (1b): events that name their fork reach only that fork, the recording included', async(t) => {
+  const {ep, mgr, log} = makeCall();
+  await mgr.newTask('record');
+  await startSpeech(mgr, 'L1');
+  await tick();
+  ep.fire(ListenEvents.Disconnect, undefined, 'jambonz-session-record');
+  await tick();
+  t.deepEqual(ep.stopped, ['jambonz-session-record'], 'the record stops on its own named disconnect');
+  t.deepEqual(closed(log), [], 'the speech listen does not take it as its own');
+  t.ok(mgr.isTaskRunning('listen'), 'speech listen still running');
+  ep.fire(ListenEvents.Disconnect, undefined, 'jambonz-background-listen');
+  await tick();
+  t.deepEqual(closed(log), ['L1:disconnected'], 'then its own named disconnect ends it');
   t.end();
 });
 
@@ -905,17 +921,18 @@ test('background starts: a failed duplicate cannot untrack the live task', async
   t.end();
 });
 
-test('background starts: a start that yields nothing lets the waiting (forced) start run', async(t) => {
+test('background starts: a start that yields nothing lets the waiting start run', async(t) => {
   const {ep, mgr} = makeCall();
   const real = mgr._initRecord;
-  mgr._initRecord = async(force) => {
+  let starts = 0;
+  mgr._initRecord = async() => {
     await tick();
-    return force ? real() : undefined;
+    return ++starts > 1 ? real() : undefined;
   };
-  const [a, b] = await Promise.all([mgr.newTask('record'), mgr.newTask('record', {force: true})]);
+  const [a, b] = await Promise.all([mgr.newTask('record'), mgr.newTask('record')]);
   await tick();
-  t.equal(a, undefined, 'unforced start without the account flag: nothing');
-  t.ok(b && mgr.getTask('record') === b, 'forced start ran and is tracked');
+  t.equal(a, undefined, 'the first start yields nothing');
+  t.ok(b && mgr.getTask('record') === b, 'the second start ran and is tracked');
   t.deepEqual(ep.started, ['jambonz-session-record'], 'one fork');
   t.end();
 });
