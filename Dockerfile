@@ -7,6 +7,8 @@ WORKDIR /opt/app/
 FROM base as build
 
 COPY package.json package-lock.json ./
+# npm ci applies these in postinstall (CONSIG.md, PRE-RENDER)
+COPY patches ./patches
 
 RUN npm ci
 
