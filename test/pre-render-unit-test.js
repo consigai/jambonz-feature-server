@@ -31,6 +31,7 @@ test('pre-render: nothing playing or waiting, the first say is left to the live 
   const rendered = [];
   run({}, [{name: TaskName.Config}, makeSay(rendered, 'one'), makeSay(rendered, 'two')]);
   run({currentTask: {name: TaskName.Config}}, [makeSay(rendered, 'three')]);
+  run({currentTask: {name: TaskName.Pause}}, [makeSay(rendered, 'four')]);
   t.same(rendered.map((r) => r.text), ['two']);
   t.end();
 });
